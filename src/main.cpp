@@ -1,12 +1,12 @@
 /*
- * Reads multiple MFRC522 RFID readers on a single SPI bus 
+ * Reads multiple MFRC522 RFID readers on a single SPI bus
  * and checks that each one matches the predetermined key.
  * The tag-reader pairs are unique so each tag must be placed
  * on the correct reader.
- * 
+ *
  * Jordan Carlin
  * jcarlin@hmc.edu
- * 
+ *
  * Created: April 22, 2024
  * Modified: April 23, 2024
  */
@@ -17,36 +17,44 @@
 
 /*************************************************************************************************/
 /** MODIFY THINGS HERE **/
-#define NUM_READERS 3 // How many RFID Readers
+#define NUM_READERS 1 // How many RFID Readers
 #define DOOR_PIN 13
-#define DEBUG 0
+#define DEBUG 1
 
 // 26(A0), 25(A1), 4, 21, 13 (led), 27, 33, 15, 32, 14, 23(SDA)
 
 // Reset pins, SDA pins, and correct tags must be listed in the same order
 // (each reader must have its info at the same index in the reset pins array,
 // the sda pins array, and the correct tags array)
-int    rstPins     [NUM_READERS] = {4, 26, 15}; // ESP32 pins connected to reset pins of RFID readers
-int    sdaPins     [NUM_READERS] = {21, 25, 32}; // ESP32 pins connected to SDA pins of RFID readers
-String correctTags [NUM_READERS] = {"41D2B38", "4598438", "4A8A24F"}; // Correct RFID tag UIDs
+int rstPins[NUM_READERS] = {4};  // ESP32 pins connected to reset pins of RFID readers
+int sdaPins[NUM_READERS] = {21}; // ESP32 pins connected to SDA pins of RFID readers
+
+#define NUM_TAGS 5
+#define SECURITY_TAG "9FDD881C"
+#define MANAGEMENT_TAG "939DA889"
+#define JANITOR_TAG "60E8A489"
+String correctTags[NUM_TAGS] = {SECURITY_TAG, MANAGEMENT_TAG, JANITOR_TAG, SECURITY_TAG, JANITOR_TAG}; // Correct RFID tag UIDs
+String *currentTag = correctTags;                                                                      // Pointer to the base of correctTags array
 
 /** STOP MODIFICATIONS HERE **/
 /*************************************************************************************************/
 
 // Struct for RFID reader that contains the reader itself and the reader number
-typedef struct rfidReader{
+typedef struct rfidReader
+{
   MFRC522 mfrc522;
-  int     readerNumber;
+  int readerNumber;
 } rfidReader;
 
-String tagIDs [NUM_READERS]; // array to store current tag IDs
-rfidReader readers [NUM_READERS]; // array with each reader object
-boolean readerStatus [NUM_READERS]; // if each reader has the correct tag
-boolean doorStatus = false; // is door unlocked
+String tagIDs[NUM_READERS];        // array to store current tag IDs
+rfidReader readers[NUM_READERS];   // array with each reader object
+boolean readerStatus[NUM_READERS]; // if each reader has the correct tag
+boolean doorStatus = false;        // is door unlocked
 
 // function prototypes
 boolean getID(rfidReader reader);
 boolean checkIDs();
+boolean pointerCheck();
 boolean tagMatch();
 void printIDs();
 void unlockDoor();
@@ -55,25 +63,35 @@ void resetPuzzle();
 
 // Control Center connection instantiation
 MuddEscapes &me = MuddEscapes::getInstance();
-muddescapes_callback callbacks[]{{"Unlock Door", unlockDoor},{"Reset Puzzle", resetPuzzle},{NULL, NULL}};
+muddescapes_callback callbacks[]{
+    {"Unlock Door", unlockDoor},
+    {"Reset Puzzle", resetPuzzle},
+    {NULL, NULL},
+};
 
 /*************************************************************************************************/
 /** MODIFY THINGS HERE **/
 // Add additional readers to the muddescapes_variable for them to appear in the control center. Use the
 // same format as the existing variables and make sure not to remove the Null entries at the end.
-muddescapes_variable variables[]{{"Reader 0 Status:", &readerStatus[0]},{"Reader 1 Status:", &readerStatus[1]},{"Reader 2 Status:", &readerStatus[2]},{"Door Unlocked:", &doorStatus},{NULL, NULL}};
+muddescapes_variable variables[]{
+    {"Reader 0 Status:", &readerStatus[0]},
+    {"Door Unlocked:", &doorStatus},
+    {NULL, NULL},
+};
 
 /** STOP MODIFICATIONS HERE **/
 /*************************************************************************************************/
-void setup() 
+void setup()
 {
-  if(DEBUG) {
+  if (DEBUG)
+  {
     Serial.begin(9600);
   }
   SPI.begin(); // SPI bus
 
   // Initialize each reader object with an rfid reader with appropriate pins and a reader number
-  for (int i = 0; i < NUM_READERS; i++) {
+  for (int i = 0; i < NUM_READERS; i++)
+  {
     MFRC522 mfrc522_temp = MFRC522(sdaPins[i], rstPins[i]);
     readers[i].mfrc522 = mfrc522_temp;
     readers[i].mfrc522.PCD_Init();
@@ -87,20 +105,39 @@ void setup()
   me.init("Claremont-ETC", "Cl@remontI0T", "mqtt://broker.hivemq.com", "Door", callbacks, variables);
 }
 
-void loop() 
+unsigned long start_time = millis();
+
+void loop()
 {
-  while (checkIDs()) {
-    if(DEBUG) {
+  if (DEBUG)
+    Serial.println("Current correct tag: " + *currentTag);
+  if (millis() - start_time > 30000)
+  {
+    if (DEBUG)
+      Serial.print("Timeout reached. Resetting puzzle.\n");
+    clearIDs();
+    start_time = millis();
+    currentTag = correctTags;
+  }
+  while (checkIDs())
+  {
+    if (DEBUG)
+    {
       printIDs();
     }
-    if (tagMatch()) {
-      if(DEBUG) {
+    if (pointerCheck())
+    {
+      if (DEBUG)
+      {
         Serial.print("Access Granted!\n");
       }
       unlockDoor();
-    } else {
-      if(DEBUG) {
-        Serial.print("Incorrect tags!\n");
+    }
+    else
+    {
+      if (DEBUG)
+      {
+        Serial.print("Not all tags detected yet!\n");
       }
     }
     me.update(); // update control center
@@ -108,19 +145,47 @@ void loop()
   }
 }
 
-//Read new tag if available
-boolean getID(rfidReader reader) 
+boolean pointerCheck()
 {
-  if ( ! reader.mfrc522.PICC_IsAnyCardPresent()) { //If a tag is placed on RFID reader continue
+  if (tagIDs[0] == *currentTag)
+  {
+    currentTag++;
+    if (DEBUG)
+      Serial.println("Incrementing pointer. New tag: " + *(currentTag + 1));
+    if (currentTag - correctTags >= NUM_TAGS)
+    {
+      return true;
+    }
+    else
+    {
+      return false;
+    }
+  }
+  else
+  {
+    if (DEBUG)
+      Serial.println("Tag mismatch. Resetting pointer.");
+    currentTag = correctTags; // reset pointer
+    return false;
+  }
+}
+
+// Read new tag if available
+boolean getID(rfidReader reader)
+{
+  if (!reader.mfrc522.PICC_IsAnyCardPresent())
+  { // If a tag is placed on RFID reader continue
     tagIDs[reader.readerNumber] = "0000000";
     readerStatus[reader.readerNumber] = false;
     return false;
   }
-  if ( ! reader.mfrc522.PICC_ReadCardSerial()) { //Since a tag was placed get Serial and continue
+  if (!reader.mfrc522.PICC_ReadCardSerial())
+  { // Since a tag was placed get Serial and continue
     return false;
   }
   tagIDs[reader.readerNumber] = "";
-  for ( uint8_t i = 0; i < 4; i++) { // The MIFARE PICCs that we use have 4 byte UID
+  for (uint8_t i = 0; i < 4; i++)
+  {                                                                                 // The MIFARE PICCs that we use have 4 byte UID
     tagIDs[reader.readerNumber].concat(String(reader.mfrc522.uid.uidByte[i], HEX)); // Adds the 4 bytes in a single String variable
   }
   tagIDs[reader.readerNumber].toUpperCase();
@@ -128,23 +193,29 @@ boolean getID(rfidReader reader)
   return true;
 }
 
-boolean checkIDs(){
-  clearIDs();
+boolean checkIDs()
+{
   boolean result = false;
-  for (int i = 0; i < NUM_READERS; i++) {
+  for (int i = 0; i < NUM_READERS; i++)
+  {
     result |= getID(readers[i]);
   }
   return result;
 }
 
 // Check if all tags match the proper IDs
-boolean tagMatch(){
+boolean tagMatch()
+{
   boolean allMatch = true;
-  for (int i = 0; i < NUM_READERS; i++) {
-    if (!(tagIDs[i] == correctTags[i])){
+  for (int i = 0; i < NUM_READERS; i++)
+  {
+    if (!(tagIDs[i] == correctTags[i]))
+    {
       allMatch = false;
       readerStatus[i] = false;
-    } else {
+    }
+    else
+    {
       readerStatus[i] = true;
     }
   }
@@ -152,29 +223,37 @@ boolean tagMatch(){
   return allMatch;
 }
 
-void printIDs(){
-  for (int i = 0; i < NUM_READERS; i++){
+void printIDs()
+{
+  for (int i = 0; i < NUM_READERS; i++)
+  {
     Serial.printf("ID %d: %s\n", i, tagIDs[i]);
   }
 }
 
-void unlockDoor(){
+void unlockDoor()
+{
   digitalWrite(DOOR_PIN, 0);
   doorStatus = true;
-  if(DEBUG) {
+  if (DEBUG)
+  {
     Serial.print("Door Unlocked\n");
   }
 }
 
-void clearIDs(){
-  for (int i = 0; i < NUM_READERS; i++) {
+void clearIDs()
+{
+  for (int i = 0; i < NUM_READERS; i++)
+  {
     tagIDs[i] = "0000000";
     readerStatus[i] = false;
   }
 }
 
-void resetPuzzle(){
-  if(DEBUG) {
+void resetPuzzle()
+{
+  if (DEBUG)
+  {
     Serial.print("Puzzle Reset\n");
   }
   clearIDs();
