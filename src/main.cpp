@@ -103,7 +103,7 @@ void setup()
   resetPuzzle();
 
   // Initialize control center connection
-  me.init("Claremont-ETC", "Cl@remontI0T", "mqtt://broker.hivemq.com", "Door", callbacks, variables);
+  me.init("Claremont-ETC", "Cl@remontI0T", "mqtt://broker.hivemq.com", "Card Reader Door", callbacks, variables);
 }
 
 unsigned long start_time = millis();
