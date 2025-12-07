@@ -19,7 +19,7 @@
 /** MODIFY THINGS HERE **/
 #define NUM_READERS 1 // How many RFID Readers
 #define DOOR_PIN 13
-#define DEBUG 1
+#define DEBUG 0
 
 // 26(A0), 25(A1), 4, 21, 13 (led), 27, 33, 15, 32, 14, 23(SDA)
 
@@ -50,6 +50,7 @@ String tagIDs[NUM_READERS];        // array to store current tag IDs
 rfidReader readers[NUM_READERS];   // array with each reader object
 boolean readerStatus[NUM_READERS]; // if each reader has the correct tag
 boolean doorStatus = false;        // is door unlocked
+String lastReadTag = "";           // track last tag read to prevent bouncing
 
 // function prototypes
 boolean getID(rfidReader reader);
@@ -109,13 +110,12 @@ unsigned long start_time = millis();
 
 void loop()
 {
-  if (DEBUG)
-    Serial.println("Current correct tag: " + *currentTag);
   if (millis() - start_time > 30000)
   {
     if (DEBUG)
       Serial.print("Timeout reached. Resetting puzzle.\n");
     clearIDs();
+    lastReadTag = ""; // reset debounce tracking on timeout
     start_time = millis();
     currentTag = correctTags;
   }
@@ -147,11 +147,25 @@ void loop()
 
 boolean pointerCheck()
 {
+  // Prevent same tag from being read multiple times (debounce)
+  if (tagIDs[0] == lastReadTag)
+  {
+    if (DEBUG)
+      Serial.println("Same tag detected again. Ignoring.");
+    return false;
+  }
+
   if (tagIDs[0] == *currentTag)
   {
+    lastReadTag = tagIDs[0]; // remember this tag
     currentTag++;
     if (DEBUG)
-      Serial.println("Incrementing pointer. New tag: " + *(currentTag + 1));
+    {
+      if (currentTag - correctTags < NUM_TAGS)
+        Serial.println("Incrementing pointer. Next tag: " + *currentTag);
+      else
+        Serial.println("All tags matched!");
+    }
     if (currentTag - correctTags >= NUM_TAGS)
     {
       return true;
@@ -165,6 +179,7 @@ boolean pointerCheck()
   {
     if (DEBUG)
       Serial.println("Tag mismatch. Resetting pointer.");
+    lastReadTag = "";         // reset last read tag
     currentTag = correctTags; // reset pointer
     return false;
   }
@@ -190,6 +205,7 @@ boolean getID(rfidReader reader)
   }
   tagIDs[reader.readerNumber].toUpperCase();
   reader.mfrc522.PICC_HaltA(); // Stop reading
+  start_time = millis();
   return true;
 }
 
@@ -257,6 +273,8 @@ void resetPuzzle()
     Serial.print("Puzzle Reset\n");
   }
   clearIDs();
+  lastReadTag = "";         // reset debounce tracking
+  currentTag = correctTags; // reset pointer to start of sequence
   doorStatus = false;
   me.update(); // update control center
   digitalWrite(DOOR_PIN, 1);
